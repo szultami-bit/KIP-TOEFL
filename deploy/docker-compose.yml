@@ -1,0 +1,102 @@
+# KIP TOEFL di VPS: database + API (port khusus 8443, HTTPS) + cadangan harian.
+# Dipasang lewat deploy/install.sh. Tidak menyentuh layanan games/agent/hiring.
+name: kip-toefl
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: kip-toefl-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: toefl
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/db-superuser-password
+    volumes:
+      - kip-toefl-db:/var/lib/postgresql/data
+      - /opt/kip-toefl/secrets/db-superuser-password:/run/secrets/db-superuser-password:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d toefl"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [toefl]
+    logging: *logging
+
+  api:
+    build:
+      context: ../server
+    image: kip-toefl-api:${APP_VERSION:-local}
+    container_name: kip-toefl-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: "8443"
+      APP_VERSION: ${APP_VERSION:-local}
+      DATABASE_URL: postgres://toefl_app@db:5432/toefl
+      DATABASE_PASSWORD_FILE: /run/secrets/db-app-password
+      STORAGE_DIR: /data/storage
+      MIDTRANS_ENV: sandbox
+      # Dipakai file yang berformat Server Key (SB-Mid-server-...), mana pun yang terisi.
+      MIDTRANS_SERVER_KEY_FILE: /run/kip-secrets/midtrans-server-key-sandbox,/run/kip-secrets/midtrans-signature-key-sandbox
+      RESEND_API_KEY_FILE: /run/kip-secrets/resend-api-key
+      OTP_HMAC_SECRET_FILE: /run/secrets/otp-hmac-secret
+      STORAGE_SIGNING_SECRET_FILE: /run/secrets/storage-signing-secret
+      PUBLIC_SITE_URL: https://toefl.kampunginggrispontianak.com
+      PUBLIC_API_URL: https://toefl.kampunginggrispontianak.com/api
+      TLS_CERT_FILE: /run/tls/srv2091961.hstgr.cloud.crt
+      TLS_KEY_FILE: /run/tls/srv2091961.hstgr.cloud.key
+    ports:
+      - "8443:8443"
+    volumes:
+      - /opt/kip-toefl/data/storage:/data/storage
+      - /opt/kip-toefl/secrets/db-app-password:/run/secrets/db-app-password:ro
+      - /opt/kip-toefl/secrets/otp-hmac-secret:/run/secrets/otp-hmac-secret:ro
+      - /opt/kip-toefl/secrets/storage-signing-secret:/run/secrets/storage-signing-secret:ro
+      - /root/.kip-secrets/midtrans-server-key-sandbox:/run/kip-secrets/midtrans-server-key-sandbox:ro
+      - /root/.kip-secrets/midtrans-signature-key-sandbox:/run/kip-secrets/midtrans-signature-key-sandbox:ro
+      - /root/.kip-secrets/resend-api-key:/run/kip-secrets/resend-api-key:ro
+      # Sertifikat HTTPS milik VPS (diperbarui otomatis oleh gerbang Caddy); dibaca saja.
+      - /var/lib/docker/volumes/kip-edurace-https_caddy-data/_data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/srv2091961.hstgr.cloud:/run/tls:ro
+    networks: [toefl]
+    logging: *logging
+
+  backup:
+    image: postgres:17-alpine
+    container_name: kip-toefl-backup
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: toefl
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        export PGPASSWORD="$$(cat /run/secrets/db-superuser-password)"
+        while true; do
+          f="/backups/toefl-$$(date +%Y%m%d-%H%M).dump"
+          pg_dump -Fc -f "$$f.tmp" && mv "$$f.tmp" "$$f" && echo "backup ok $$f"
+          find /backups -name 'toefl-*.dump' -mtime +14 -delete
+          sleep 86400
+        done
+    volumes:
+      - /opt/kip-toefl/backups:/backups
+      - /opt/kip-toefl/secrets/db-superuser-password:/run/secrets/db-superuser-password:ro
+    networks: [toefl]
+    logging: *logging
+
+volumes:
+  kip-toefl-db:
+
+networks:
+  toefl:

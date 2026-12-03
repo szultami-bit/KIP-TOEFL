@@ -1,0 +1,19 @@
+{
+  "name": "kip-toefl-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Backend KIP TOEFL Online Assessment di VPS (pengganti Supabase): pembayaran Midtrans, OTP email, sesi tes, sertifikat.",
+  "type": "module",
+  "main": "src/index.mjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "pdf-lib": "1.17.1",
+    "pg": "8.13.1"
+  }
+}
