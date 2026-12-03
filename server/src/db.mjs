@@ -24,9 +24,18 @@ function dbPassword() {
   }
 }
 
+// Catatan: pada node-postgres, isi connectionString menimpa opsi "password" terpisah,
+// jadi kata sandi dimasukkan ke dalam URL koneksi.
+function connectionString() {
+  const pw = dbPassword();
+  if (!pw) return config.databaseUrl;
+  const u = new URL(config.databaseUrl);
+  u.password = pw;
+  return u.toString();
+}
+
 export const pool = new pg.Pool({
-  connectionString: config.databaseUrl,
-  ...(dbPassword() ? { password: dbPassword() } : {}),
+  connectionString: connectionString(),
   max: 10,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,

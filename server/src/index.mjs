@@ -42,12 +42,18 @@ setInterval(() => {
   for (const [k, v] of hits) if (v.start < cutoff) hits.delete(k);
 }, 60_000).unref();
 
+let lastDbErrorLog = 0;
 async function health(res) {
   let db = false;
   try {
     await pool.query("select 1");
     db = true;
-  } catch {}
+  } catch (err) {
+    if (Date.now() - lastDbErrorLog > 60_000) {
+      lastDbErrorLog = Date.now();
+      console.error("[health] database tidak bisa diakses:", err.message);
+    }
+  }
   const key = secrets.midtransServerKey();
   sendJson(res, db ? 200 : 503, {
     ok: db,
