@@ -186,7 +186,7 @@ body.security-locked{overflow:hidden}
 .purchaseActions{display:grid;gap:8px}
 .purchasePayBtn{background:#b9f13a!important;border-color:#b9f13a!important;color:#14210c!important;padding:14px 16px!important;font-size:12px!important}
 .purchaseGhost{background:#fff!important;color:#617285!important}
-.purchaseStatus{text-align:center}
+.purchaseStatus{text-align:center}.purchaseStatus[data-kind="good"]{color:#0f7a3d;font-weight:700;font-size:13px}.purchaseStatus[data-kind="bad"]{color:#b42318;font-weight:700;font-size:13px}
 body.purchase-open{overflow:hidden}
 body.purchase-open .salesSticky{opacity:0;pointer-events:none;transform:translateY(14px)}
 .salesSticky{display:flex!important;opacity:1;transition:.2s opacity,.2s transform}
@@ -622,7 +622,7 @@ body.purchase-open .salesSticky{opacity:0;pointer-events:none;transform:translat
       <button id="closePurchaseBtn" class="purchaseClose" type="button" aria-label="Tutup">×</button>
       <div class="purchaseMiniTag">HARGA LAUNCHING · 1.000 PESERTA PERTAMA</div>
       <h2 id="purchaseTitle">Daftar Sekarang</h2>
-      <p class="purchaseHelp">Isi data singkat di bawah. Setelah itu kamu langsung lanjut ke pembayaran aman via Midtrans.</p>
+      <p class="purchaseHelp">Isi data singkat di bawah. Setelah itu kamu langsung lanjut ke pembayaran aman via Midtrans, lalu otomatis kembali ke halaman ini.</p>
 
       <div class="purchasePricePanel">
         <div><span>Harga normal</span><s>Rp69.000</s></div>
@@ -777,7 +777,7 @@ body.purchase-open .salesSticky{opacity:0;pointer-events:none;transform:translat
 </main>
 
 <script src="config.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="kip-backend.js?v=20261203"></script>
 <script>
 const MASTER_KEY='kip_full_test_master_v1',IDENTITY_KEY='kip_full_test_identity';
 const FILES={listening:'kip-full-listening-v1.2-security.html',structure:'kip-full-structure-v1.2-security.html',reading:'kip-full-reading-v1.3-security.html'};
@@ -834,34 +834,124 @@ function openPurchaseFlow(){
   setTimeout(()=>($('purchaseName').value?$('purchaseEmail'):$('purchaseName')).focus(),80);
 }
 function closePurchaseFlow(){
+  if(typeof stopPaymentPoll==='function')stopPaymentPoll();
   $('purchaseModal').classList.add('hidden');
   $('purchaseModal').setAttribute('aria-hidden','true');
   document.body.classList.remove('purchase-open');
 }
+const PENDING_ORDER_KEY='kip_toefl_pending_order';
+let paymentPollTimer=null,paymentPollUntil=0;
+function setPurchaseStatus(text,kind=''){
+  const el=$('purchaseStatus');
+  el.textContent=text;
+  el.dataset.kind=kind;
+}
+function resetPurchaseButtons(){
+  $('createPaymentBtn').classList.remove('hidden');
+  $('createPaymentBtn').disabled=false;
+  $('createPaymentBtn').textContent='LANJUTKAN PEMBAYARAN →';
+  $('paymentReturnBtn').textContent='Saya Sudah Bayar — Akses Tes';
+}
+function stopPaymentPoll(){if(paymentPollTimer){clearTimeout(paymentPollTimer);paymentPollTimer=null}}
 async function createPayment(){
   const name=$('purchaseName').value.trim();
   const email=$('purchaseEmail').value.trim().toLowerCase();
   if(name.length<2){alert('Masukkan nama lengkap terlebih dahulu.');$('purchaseName').focus();return}
   if(!validEmail(email)){alert('Masukkan email yang valid.');$('purchaseEmail').focus();return}
-  if(!URL_||!KEY_||!window.supabase){$('purchaseStatus').textContent='Pembayaran belum tersedia. Konfigurasi koneksi belum siap. Silakan hubungi admin KIP.';return}
+  if(!URL_||!KEY_||!window.supabase){setPurchaseStatus('Pembayaran belum tersedia. Koneksi ke server belum siap. Silakan hubungi admin KIP.','bad');return}
   try{localStorage.setItem(PURCHASE_NAME_KEY,name);localStorage.setItem(PURCHASE_EMAIL_KEY,email)}catch(_e){}
-  const payWindow=window.open('about:blank','kipToeflPayment');
+  stopPaymentPoll();
   $('createPaymentBtn').disabled=true;
-  $('purchaseStatus').textContent='Membuat transaksi Midtrans…';
+  setPurchaseStatus('Menyiapkan pembayaran aman via Midtrans…');
   try{
     sb=sb||window.supabase.createClient(URL_,KEY_);
-    const {data,error}=await sb.functions.invoke('create-midtrans-transaction',{body:{customer_email:email,product_code:PRODUCT_CODE}});
+    const {data,error}=await sb.functions.invoke('create-midtrans-transaction',{body:{
+      customer_email:email,customer_name:name,product_code:PRODUCT_CODE,return_url:location.origin+location.pathname
+    }});
     if(error)throw error;
+    if(data?.already_paid){
+      try{localStorage.removeItem(PENDING_ORDER_KEY)}catch(_e){}
+      setPurchaseStatus('Email ini sudah punya akses TOEFL yang aktif, jadi tidak perlu bayar lagi. Lanjutkan dengan verifikasi email untuk mulai tes.','good');
+      $('createPaymentBtn').classList.add('hidden');
+      $('paymentReturnBtn').classList.remove('hidden');
+      $('paymentReturnBtn').textContent='Lanjut: Verifikasi Email →';
+      return;
+    }
     if(!data?.success||!data?.redirect_url)throw new Error(data?.error||'Transaksi tidak dapat dibuat.');
-    $('purchaseStatus').textContent='Halaman pembayaran Midtrans sudah dibuka. Setelah pembayaran berhasil, kembali ke halaman ini lalu klik “Saya Sudah Bayar — Akses Tes”.';
+    try{localStorage.setItem(PENDING_ORDER_KEY,JSON.stringify({order_id:data.order_id,email,name,at:Date.now()}))}catch(_e){}
+    setPurchaseStatus(data.reused?'Membuka lagi pembayaranmu yang belum selesai…':'Mengarahkan ke halaman pembayaran Midtrans…');
     $('paymentReturnBtn').classList.remove('hidden');
-    if(payWindow)payWindow.location.href=data.redirect_url;
-    else location.href=data.redirect_url;
+    location.href=data.redirect_url;
   }catch(err){
-    if(payWindow)try{payWindow.close()}catch(_e){}
     console.error(err);
-    $('purchaseStatus').textContent='Pembayaran belum dapat dibuat: '+(err.message||err);
-  }finally{$('createPaymentBtn').disabled=false}
+    setPurchaseStatus('Pembayaran belum dapat dibuat: '+(err.message||err),'bad');
+    $('createPaymentBtn').disabled=false;
+  }
+}
+async function fetchOrderStatus(orderId){
+  sb=sb||window.supabase.createClient(URL_,KEY_);
+  const {data,error}=await sb.functions.invoke('payment-status',{body:{order_id:orderId}});
+  if(error)throw error;
+  return data;
+}
+function showOrderStatus(st,email){
+  resetPurchaseButtons();
+  if(st.status==='paid'){
+    stopPaymentPoll();
+    try{localStorage.removeItem(PENDING_ORDER_KEY)}catch(_e){}
+    const until=st.access_expires_at?new Date(st.access_expires_at).toLocaleDateString('id-ID',{dateStyle:'long'}):'';
+    setPurchaseStatus(`Pembayaran berhasil! Akses tes aktif${until?` hingga ${until}`:''}. Lanjutkan dengan verifikasi email untuk mulai tes.`,'good');
+    $('createPaymentBtn').classList.add('hidden');
+    $('paymentReturnBtn').classList.remove('hidden');
+    $('paymentReturnBtn').textContent='Lanjut: Verifikasi Email & Mulai Tes →';
+    $('paymentReturnBtn').focus();
+    return;
+  }
+  if(st.status==='pending'){
+    setPurchaseStatus('Menunggu pembayaran. Selesaikan pembayaran sesuai instruksi di Midtrans (QRIS, Virtual Account, atau GoPay). Halaman ini akan memeriksa otomatis.','');
+    $('createPaymentBtn').textContent='Buka Lagi Halaman Pembayaran';
+    $('paymentReturnBtn').classList.remove('hidden');
+    return;
+  }
+  stopPaymentPoll();
+  try{localStorage.removeItem(PENDING_ORDER_KEY)}catch(_e){}
+  setPurchaseStatus(st.status==='expired'
+    ?'Waktu pembayaran sudah habis. Klik "Lanjutkan Pembayaran" untuk membuat pembayaran baru.'
+    :'Pembayaran belum berhasil. Silakan coba lagi dengan metode pembayaran lain.','bad');
+  $('paymentReturnBtn').classList.add('hidden');
+}
+function pollOrderStatus(orderId,email){
+  stopPaymentPoll();
+  if(Date.now()>paymentPollUntil)return;
+  paymentPollTimer=setTimeout(async()=>{
+    try{
+      const st=await fetchOrderStatus(orderId);
+      if(st.status==='pending'){pollOrderStatus(orderId,email);return}
+      showOrderStatus(st,email);
+    }catch(err){console.warn('Cek status pembayaran gagal',err);pollOrderStatus(orderId,email)}
+  },5000);
+}
+// Dipanggil saat pembeli kembali dari Midtrans (?order_id=...&transaction_status=...).
+async function handlePaymentReturn(){
+  const params=new URLSearchParams(location.search);
+  const orderId=params.get('order_id');
+  if(!orderId||!(params.has('transaction_status')||params.has('status_code')))return;
+  history.replaceState(null,'',location.pathname+location.hash);
+  if(!/^[A-Za-z0-9._~-]{6,60}$/.test(orderId))return;
+  let pending=null;try{pending=JSON.parse(localStorage.getItem(PENDING_ORDER_KEY)||'null')}catch(_e){}
+  const email=(pending&&pending.order_id===orderId&&pending.email)||localStorage.getItem(PURCHASE_EMAIL_KEY)||'';
+  openPurchaseFlow();
+  setPurchaseStatus('Memeriksa status pembayaran…');
+  try{
+    const st=await fetchOrderStatus(orderId);
+    showOrderStatus(st,email);
+    if(st.status==='pending'){paymentPollUntil=Date.now()+15*60*1000;pollOrderStatus(orderId,email)}
+  }catch(err){
+    console.error(err);
+    resetPurchaseButtons();
+    setPurchaseStatus('Status pembayaran belum bisa dicek: '+(err.message||err)+' Kalau sudah membayar, klik "Saya Sudah Bayar — Akses Tes".','bad');
+    $('paymentReturnBtn').classList.remove('hidden');
+  }
 }
 async function checkPaidAccess(){
   const email=normalizeEmail();
@@ -876,7 +966,9 @@ async function checkPaidAccess(){
     if(error)throw error;
     if(!data?.allowed){
       $('accessGate').className='accessGate';
-      $('accessGate').textContent='Pembayaran aktif belum ditemukan untuk email ini. Pastikan pembayaran sudah berhasil atau kembali ke halaman utama untuk membeli akses.';
+      $('accessGate').textContent=data?.reason==='payment_pending'
+        ?'Pembayaran untuk email ini masih menunggu. Selesaikan pembayaran di Midtrans, lalu verifikasi ulang email ini.'
+        :'Pembayaran aktif belum ditemukan untuk email ini. Pastikan email sama dengan saat membayar, atau kembali ke halaman utama untuk membeli akses.';
       $('emailState').className='emailState bad';
       $('emailState').textContent='Akses TOEFL belum aktif.';
       return false;
@@ -1350,7 +1442,7 @@ $('closePurchaseBtn').onclick=closePurchaseFlow;
 $('purchaseBackdrop').onclick=closePurchaseFlow;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('purchaseModal').classList.contains('hidden'))closePurchaseFlow()});
 $('createPaymentBtn').onclick=createPayment;
-$('paymentReturnBtn').onclick=()=>openAccessFlow($('purchaseEmail').value.trim().toLowerCase());
+$('paymentReturnBtn').onclick=()=>{stopPaymentPoll();openAccessFlow($('purchaseEmail').value.trim().toLowerCase()||localStorage.getItem(PURCHASE_EMAIL_KEY)||'')};
 $('continueBtn').onclick=async()=>{
   if(!pendingNext)return;
   // If fullscreen was lost because an embedded section had its own fullscreen layer,
@@ -1362,9 +1454,10 @@ $('continueBtn').onclick=async()=>{
 };
 $('certRetry').onclick=issueCertificate;
 (async function init(){
-  if(!URL_||!KEY_||!window.supabase){$('status').textContent='config.js / Supabase not ready.';$('startBtn').disabled=true;return}
+  if(!URL_||!KEY_||!window.supabase){$('status').textContent='Koneksi ke server KIP TOEFL belum siap.';$('startBtn').disabled=true;return}
   sb=window.supabase.createClient(URL_,KEY_);
   showLanding();
+  handlePaymentReturn();
   const old=readLocal();if(old){
     $('resumeBox').classList.remove('hidden');
     try{
