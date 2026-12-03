@@ -51,7 +51,7 @@ if [ -s "$STORAGE_ZIP" ]; then
   log "4/4 Menyalin file audio & sertifikat..."
   rm -rf "$IMP/storage-unz"
   mkdir -p "$IMP/storage-unz"
-  unzip -q -o "$STORAGE_ZIP" -d "$IMP/storage-unz"
+  python3 -m zipfile -e "$STORAGE_ZIP" "$IMP/storage-unz/"
   SRC=$(find "$IMP/storage-unz" -mindepth 1 -maxdepth 1 -type d | head -1)
   mkdir -p "$APP/data/storage"
   cp -rn "$SRC"/. "$APP/data/storage/"
